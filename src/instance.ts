@@ -47,9 +47,14 @@ export class D200Surface implements SurfaceInstance {
 
 	/** Keyed by controlId (`col_row`). */
 	readonly #pending = new Map<string, ButtonRenderInput>()
+	readonly #renderCache = new Map<string, ButtonRenderInput>()
 	#flushTimer?: NodeJS.Timeout
+	#screensaverTimer?: NodeJS.Timeout
 	#initialPushDone = false
 	#statusActive = false
+	#screensaverEnabled = false
+	#screensaverMinutes = 5
+	#screensaverActive = false
 	#smallWindowMode: number = SMALL_WINDOW_DISABLED
 	#haloTimerHost = '127.0.0.1'
 	#haloTimerPort = 8080
@@ -84,6 +89,7 @@ export class D200Surface implements SurfaceInstance {
 		this.#device.on('input', (event) => {
 			const controlId = controlIdFromIndex(event.index)
 			if (!controlId) return
+			this.#recordActivity()
 
 			if (event.type === 'encoder') {
 				if (event.action === 'left') {
@@ -155,15 +161,19 @@ export class D200Surface implements SurfaceInstance {
 	async init(): Promise<void> {
 		for (const pos of LCD_BUTTON_POSITIONS) {
 			const key = `${pos.col}_${pos.row}`
-			this.#pending.set(key, { col: pos.col, row: pos.row })
+			const blank = { col: pos.col, row: pos.row }
+			this.#pending.set(key, blank)
+			this.#renderCache.set(key, blank)
 		}
 		await this.#flush(false)
 		this.#initialPushDone = true
 		this.#applySmallWindowConfig()
+		this.#resetScreensaverTimer()
 	}
 
 	async close(): Promise<void> {
 		if (this.#flushTimer) clearTimeout(this.#flushTimer)
+		if (this.#screensaverTimer) clearTimeout(this.#screensaverTimer)
 		this.#stopHaloTimer()
 		await this.#device.close()
 	}
@@ -178,8 +188,14 @@ export class D200Surface implements SurfaceInstance {
 		this.#haloTimerHost = String(config.haloTimerHost || '127.0.0.1')
 		this.#haloTimerPort = Number(config.haloTimerPort || 8080)
 		this.#pageButtonsNavigate = config.pageButtonsNavigate !== false
+		this.#screensaverEnabled = config.screensaverEnabled === true
+		this.#screensaverMinutes = Number(config.screensaverMinutes || 5)
 		this.#device.setTwelveHour(!!config.twelveHour)
 		this.#applySmallWindowConfig()
+		if (this.#screensaverActive && !this.#screensaverEnabled) {
+			await this.#wakeFromScreensaver()
+		}
+		this.#resetScreensaverTimer()
 	}
 
 	async ready(): Promise<void> {}
@@ -202,7 +218,10 @@ export class D200Surface implements SurfaceInstance {
 		const isSmallWindowSlot = pos.col === 3 && pos.row === 2
 
 		if (!drawProps.image) {
-			this.#pending.set(key, { col: pos.col, row: pos.row })
+			const blank = { col: pos.col, row: pos.row }
+			this.#pending.set(key, blank)
+			this.#renderCache.set(key, blank)
+			if (this.#screensaverActive) return
 			this.#scheduleFlush()
 			return
 		}
@@ -223,6 +242,12 @@ export class D200Surface implements SurfaceInstance {
 			row: pos.row,
 			iconPng: Buffer.from(png.buffer),
 		})
+		this.#renderCache.set(key, {
+			col: pos.col,
+			row: pos.row,
+			iconPng: Buffer.from(png.buffer),
+		})
+		if (this.#screensaverActive) return
 		this.#scheduleFlush()
 	}
 
@@ -268,6 +293,7 @@ export class D200Surface implements SurfaceInstance {
 	}
 
 	async #flush(partial: boolean): Promise<void> {
+		if (this.#screensaverActive) return
 		if (this.#pending.size === 0) return
 		let isPartial = partial && this.#initialPushDone
 		if (this.#statusActive) {
@@ -288,6 +314,60 @@ export class D200Surface implements SurfaceInstance {
 			})
 		} catch (e) {
 			this.#logger.warn(`setButtons failed: ${(e as Error).message}`)
+		}
+	}
+
+	#recordActivity(): void {
+		if (this.#screensaverActive) {
+			void this.#wakeFromScreensaver()
+		}
+		this.#resetScreensaverTimer()
+	}
+
+	#resetScreensaverTimer(): void {
+		if (this.#screensaverTimer) {
+			clearTimeout(this.#screensaverTimer)
+			this.#screensaverTimer = undefined
+		}
+		if (!this.#screensaverEnabled || this.#screensaverMinutes <= 0) return
+		this.#screensaverTimer = setTimeout(() => {
+			void this.#activateScreensaver()
+		}, this.#screensaverMinutes * 60 * 1000)
+	}
+
+	async #activateScreensaver(): Promise<void> {
+		if (this.#screensaverActive) return
+		this.#screensaverActive = true
+		this.#pauseSmallWindowUpdates()
+		for (const pos of LCD_BUTTON_POSITIONS) {
+			this.#pending.set(`${pos.col}_${pos.row}`, { col: pos.col, row: pos.row })
+		}
+		await this.#flushNow(false)
+	}
+
+	async #wakeFromScreensaver(): Promise<void> {
+		if (!this.#screensaverActive) return
+		this.#screensaverActive = false
+		if (this.#flushTimer) {
+			clearTimeout(this.#flushTimer)
+			this.#flushTimer = undefined
+		}
+		for (const pos of LCD_BUTTON_POSITIONS) {
+			const key = `${pos.col}_${pos.row}`
+			this.#pending.set(key, this.#renderCache.get(key) ?? { col: pos.col, row: pos.row })
+		}
+		this.#resumeSmallWindowUpdates()
+		await this.#flushNow(false)
+		this.#resetScreensaverTimer()
+	}
+
+	async #flushNow(partial: boolean): Promise<void> {
+		const wasActive = this.#screensaverActive
+		this.#screensaverActive = false
+		try {
+			await this.#flush(partial)
+		} finally {
+			this.#screensaverActive = wasActive
 		}
 	}
 

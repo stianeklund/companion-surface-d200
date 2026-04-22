@@ -55,6 +55,22 @@ export const CONFIG_FIELDS: SomeCompanionInputField[] = [
 		tooltip: 'When enabled, the two bottom outer buttons switch Companion pages. When disabled, they act as normal programmable controls (`page_left` / `page_right`).',
 	},
 	{
+		id: 'screensaverEnabled',
+		type: 'checkbox',
+		label: 'Enable idle blank screensaver',
+		default: false,
+		tooltip: 'Blank the LCD buttons after a period of inactivity to reduce burn-in. Any input wakes the surface.',
+	},
+	{
+		id: 'screensaverMinutes',
+		type: 'number',
+		label: 'Screensaver timeout (minutes)',
+		default: 5,
+		min: 1,
+		max: 240,
+		tooltip: 'Minutes of inactivity before the LCD buttons are blanked.',
+	},
+	{
 		id: 'backgroundImagePath',
 		type: 'textinput',
 		label: 'Background image path (PNG/JPEG, 458×196)',
