@@ -339,10 +339,18 @@ export class D200Surface implements SurfaceInstance {
 		if (this.#screensaverActive) return
 		this.#screensaverActive = true
 		this.#pauseSmallWindowUpdates()
-		for (const pos of LCD_BUTTON_POSITIONS) {
-			this.#pending.set(`${pos.col}_${pos.row}`, { col: pos.col, row: pos.row })
+		const batch: ButtonRenderInput[] = LCD_BUTTON_POSITIONS.map((pos) => ({
+			col: pos.col,
+			row: pos.row,
+		}))
+		try {
+			await this.#device.setButtons(batch, {
+				partial: false,
+				smallWindowMode: SmallWindowMode.BACKGROUND,
+			})
+		} catch (e) {
+			this.#logger.warn(`screensaver blank failed: ${(e as Error).message}`)
 		}
-		await this.#flushNow(false)
 	}
 
 	async #wakeFromScreensaver(): Promise<void> {
