@@ -30,6 +30,15 @@ import {
 	virtualTurnControlId,
 } from './surface-schema.js'
 
+interface HaloTimerCacheEntry {
+	elapsedMs: number
+	running: boolean
+	tickAnchorMs: number
+	tickAnchorAt: number
+}
+
+const haloTimerCache = new Map<string, HaloTimerCacheEntry>()
+
 export class D200Surface implements SurfaceInstance {
 	readonly #logger: ModuleLogger
 	readonly #surfaceId: string
@@ -117,6 +126,30 @@ export class D200Surface implements SurfaceInstance {
 		if (!virtualId) return
 		this.#context.keyDownById(virtualId)
 		this.#context.keyUpById(virtualId)
+	}
+
+	#haloCacheKey(): string {
+		return `${this.#haloTimerHost}:${this.#haloTimerPort}`
+	}
+
+	#restoreHaloTimerCache(): void {
+		const cached = haloTimerCache.get(this.#haloCacheKey())
+		if (!cached) return
+		this.#haloRunning = cached.running
+		this.#haloTickAnchorMs = cached.tickAnchorMs
+		this.#haloTickAnchorAt = cached.tickAnchorAt
+		this.#haloElapsedMs = cached.running
+			? cached.tickAnchorMs + (Date.now() - cached.tickAnchorAt)
+			: cached.elapsedMs
+	}
+
+	#updateHaloTimerCache(): void {
+		haloTimerCache.set(this.#haloCacheKey(), {
+			elapsedMs: this.#haloElapsedMs,
+			running: this.#haloRunning,
+			tickAnchorMs: this.#haloTickAnchorMs,
+			tickAnchorAt: this.#haloTickAnchorAt,
+		})
 	}
 
 	async init(): Promise<void> {
@@ -311,6 +344,7 @@ export class D200Surface implements SurfaceInstance {
 	#startHaloTimer(): void {
 		this.#stopHaloReconnectTimer()
 		this.#closeHaloSocket()
+		this.#restoreHaloTimerCache()
 		this.#lastHaloDisplay = ''
 		this.#connectHaloTimer()
 		this.#startHaloTick()
@@ -420,6 +454,7 @@ export class D200Surface implements SurfaceInstance {
 				this.#haloTickAnchorAt = Date.now()
 			}
 		}
+		this.#updateHaloTimerCache()
 		void this.#pushHaloTime(true)
 	}
 
@@ -428,6 +463,7 @@ export class D200Surface implements SurfaceInstance {
 		this.#haloTickTimer = setInterval(() => {
 			if (this.#haloRunning) {
 				this.#haloElapsedMs = this.#haloTickAnchorMs + (Date.now() - this.#haloTickAnchorAt)
+				this.#updateHaloTimerCache()
 			}
 			void this.#pushHaloTime()
 		}, 500)
