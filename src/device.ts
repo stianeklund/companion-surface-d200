@@ -108,6 +108,14 @@ export class D200Device extends EventEmitter<D200Events> {
 		await this.#writePacket(buildSimplePacket(Command.OUT_SET_SMALL_WINDOW_DATA, encodeSmallWindow(data)))
 	}
 
+	async lockScreen(): Promise<void> {
+		await this.#writePacket(buildSimplePacket(Command.OUT_LOCKSCREEN, Buffer.alloc(0)))
+	}
+
+	async unlockScreen(): Promise<void> {
+		await this.#writePacket(buildSimplePacket(Command.OUT_UNLOCKSCREEN, Buffer.alloc(0)))
+	}
+
 	setSmallWindowMode(mode: SmallWindowMode): void {
 		this.#smallWindowMode = mode
 		// Push immediately so the mode change is visible without waiting for the keep-alive.

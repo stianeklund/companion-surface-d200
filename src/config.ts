@@ -59,7 +59,7 @@ export const CONFIG_FIELDS: SomeCompanionInputField[] = [
 		type: 'checkbox',
 		label: 'Enable idle blank screensaver',
 		default: false,
-		tooltip: 'Blank the LCD buttons after a period of inactivity to reduce burn-in. Any input wakes the surface.',
+		tooltip: 'Use the D200 firmware lockscreen after a period of inactivity to reduce burn-in. Any input wakes the surface and restores Companion content.',
 	},
 	{
 		id: 'screensaverMinutes',
