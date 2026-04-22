@@ -87,39 +87,7 @@ export class D200Surface implements SurfaceInstance {
 			context.disconnect(e)
 		})
 		this.#device.on('input', (event) => {
-			const controlId = controlIdFromIndex(event.index)
-			if (!controlId) return
-			this.#recordActivity()
-
-			if (event.type === 'encoder') {
-				if (event.action === 'left') {
-					this.#context.rotateLeftById(controlId)
-					this.#pulseVirtualControl(controlId, 'left')
-				}
-				else if (event.action === 'right') {
-					this.#context.rotateRightById(controlId)
-					this.#pulseVirtualControl(controlId, 'right')
-				}
-				else if (event.action === 'press') this.#context.keyDownById(controlId)
-				else if (event.action === 'release') this.#context.keyUpById(controlId)
-			} else if (controlId === 'page_left') {
-				if (this.#pageButtonsNavigate) {
-					if (event.action === 'press') this.#context.changePage(false)
-				} else {
-					if (event.action === 'press') this.#context.keyDownById(controlId)
-					else if (event.action === 'release') this.#context.keyUpById(controlId)
-				}
-			} else if (controlId === 'page_right') {
-				if (this.#pageButtonsNavigate) {
-					if (event.action === 'press') this.#context.changePage(true)
-				} else {
-					if (event.action === 'press') this.#context.keyDownById(controlId)
-					else if (event.action === 'release') this.#context.keyUpById(controlId)
-				}
-			} else {
-				if (event.action === 'press') this.#context.keyDownById(controlId)
-				else if (event.action === 'release') this.#context.keyUpById(controlId)
-			}
+			void this.#handleInputEvent(event)
 		})
 		this.#device.on('deviceInfo', (info) => {
 			this.#logger.info(`Device info: ${info}`)
@@ -132,6 +100,49 @@ export class D200Surface implements SurfaceInstance {
 		if (!virtualId) return
 		this.#context.keyDownById(virtualId)
 		this.#context.keyUpById(virtualId)
+	}
+
+	async #handleInputEvent(event: { index: number; type: 'button' | 'encoder'; action: 'press' | 'release' | 'left' | 'right' }): Promise<void> {
+		const controlId = controlIdFromIndex(event.index)
+		if (!controlId) return
+
+		if (this.#screensaverActive) {
+			await this.#wakeFromScreensaver()
+			this.#resetScreensaverTimer()
+			return
+		}
+
+		this.#recordActivity()
+
+		if (event.type === 'encoder') {
+			if (event.action === 'left') {
+				this.#context.rotateLeftById(controlId)
+				this.#pulseVirtualControl(controlId, 'left')
+			}
+			else if (event.action === 'right') {
+				this.#context.rotateRightById(controlId)
+				this.#pulseVirtualControl(controlId, 'right')
+			}
+			else if (event.action === 'press') this.#context.keyDownById(controlId)
+			else if (event.action === 'release') this.#context.keyUpById(controlId)
+		} else if (controlId === 'page_left') {
+			if (this.#pageButtonsNavigate) {
+				if (event.action === 'press') this.#context.changePage(false)
+			} else {
+				if (event.action === 'press') this.#context.keyDownById(controlId)
+				else if (event.action === 'release') this.#context.keyUpById(controlId)
+			}
+		} else if (controlId === 'page_right') {
+			if (this.#pageButtonsNavigate) {
+				if (event.action === 'press') this.#context.changePage(true)
+			} else {
+				if (event.action === 'press') this.#context.keyDownById(controlId)
+				else if (event.action === 'release') this.#context.keyUpById(controlId)
+			}
+		} else {
+			if (event.action === 'press') this.#context.keyDownById(controlId)
+			else if (event.action === 'release') this.#context.keyUpById(controlId)
+		}
 	}
 
 	#haloCacheKey(): string {
