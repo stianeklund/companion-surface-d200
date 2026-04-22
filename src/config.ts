@@ -1,6 +1,8 @@
 import type { SomeCompanionInputField } from '@companion-surface/base'
 
 export const SMALL_WINDOW_DISABLED = -1
+export const SMALL_WINDOW_HALO_TIMER = -2
+export const SMALL_WINDOW_HALO_TIMER_SUFFIX = -3
 
 export const CONFIG_FIELDS: SomeCompanionInputField[] = [
 	{
@@ -8,7 +10,9 @@ export const CONFIG_FIELDS: SomeCompanionInputField[] = [
 		type: 'dropdown',
 		label: 'Small window mode (3_2 slot)',
 		choices: [
-			{ id: String(SMALL_WINDOW_DISABLED), label: 'Disabled — use as button' },
+			{ id: String(SMALL_WINDOW_HALO_TIMER_SUFFIX), label: 'Halo timer (MM large, SS small)' },
+			{ id: String(SMALL_WINDOW_HALO_TIMER), label: 'Halo timer (MM:SS, full-width text)' },
+			{ id: String(SMALL_WINDOW_DISABLED), label: 'Full-width button (no clock overlay)' },
 			{ id: '1', label: 'Analog dial clock' },
 			{ id: '203', label: 'Digital: time' },
 			{ id: '201', label: 'Digital: time + weekday' },
@@ -18,14 +22,37 @@ export const CONFIG_FIELDS: SomeCompanionInputField[] = [
 			{ id: '2', label: 'Background image' },
 		],
 		default: String(SMALL_WINDOW_DISABLED),
-		tooltip: 'When set to "Disabled", the 3_2 slot acts as a regular button with a 458×196 icon. Otherwise, the small window displays the selected mode.',
+		tooltip: 'When set to "Full-width button", the 3_2 slot renders a Companion button at 458×196 with no clock overlay. The Halo timer modes use the device\'s built-in digital small-window renderer and drive it from the Halo timer websocket state. Other modes use the device\'s built-in small-window display.',
 	},
 	{
 		id: 'twelveHour',
 		type: 'checkbox',
 		label: 'Use 12-hour clock (digital modes)',
 		default: false,
-		tooltip: 'Only applies when small window mode is set to a digital clock option.',
+		tooltip: 'Only applies when small window mode is set to a device digital clock option.',
+	},
+	{
+		id: 'haloTimerHost',
+		type: 'textinput',
+		label: 'Halo timer host',
+		default: '127.0.0.1',
+		tooltip: 'WebSocket host for the Halo timer server.',
+	},
+	{
+		id: 'haloTimerPort',
+		type: 'number',
+		label: 'Halo timer port',
+		default: 8080,
+		min: 1,
+		max: 65535,
+		tooltip: 'WebSocket port for the Halo timer server.',
+	},
+	{
+		id: 'pageButtonsNavigate',
+		type: 'checkbox',
+		label: 'Use page buttons for page navigation',
+		default: true,
+		tooltip: 'When enabled, the two bottom outer buttons switch Companion pages. When disabled, they act as normal programmable controls (`page_left` / `page_right`).',
 	},
 	{
 		id: 'backgroundImagePath',

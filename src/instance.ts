@@ -15,10 +15,20 @@ import {
 	ICON_WIDTH,
 	SMALL_WINDOW_BG_HEIGHT,
 	SMALL_WINDOW_BG_WIDTH,
+	SmallWindowMode,
 } from './protocol.js'
-import { SMALL_WINDOW_DISABLED } from './config.js'
+import {
+	SMALL_WINDOW_DISABLED,
+	SMALL_WINDOW_HALO_TIMER,
+	SMALL_WINDOW_HALO_TIMER_SUFFIX,
+} from './config.js'
 import { type ButtonRenderInput } from './zip-builder.js'
-import { LCD_BUTTON_POSITIONS, controlIdFromIndex, positionFromControlId } from './surface-schema.js'
+import {
+	LCD_BUTTON_POSITIONS,
+	controlIdFromIndex,
+	positionFromControlId,
+	virtualTurnControlId,
+} from './surface-schema.js'
 
 export class D200Surface implements SurfaceInstance {
 	readonly #logger: ModuleLogger
@@ -32,6 +42,18 @@ export class D200Surface implements SurfaceInstance {
 	#initialPushDone = false
 	#statusActive = false
 	#smallWindowMode: number = SMALL_WINDOW_DISABLED
+	#haloTimerHost = '127.0.0.1'
+	#haloTimerPort = 8080
+	#haloTimerWs: WebSocket | null = null
+	#haloReconnectTimer?: NodeJS.Timeout
+	#haloTickTimer?: NodeJS.Timeout
+	#haloKeepAliveTimer?: NodeJS.Timeout
+	#haloElapsedMs = 0
+	#haloRunning = false
+	#haloTickAnchorMs = 0
+	#haloTickAnchorAt = 0
+	#lastHaloDisplay = ''
+	#pageButtonsNavigate = true
 
 	public get surfaceId(): string {
 		return this.#surfaceId
@@ -55,14 +77,30 @@ export class D200Surface implements SurfaceInstance {
 			if (!controlId) return
 
 			if (event.type === 'encoder') {
-				if (event.action === 'left') this.#context.rotateLeftById(controlId)
-				else if (event.action === 'right') this.#context.rotateRightById(controlId)
+				if (event.action === 'left') {
+					this.#context.rotateLeftById(controlId)
+					this.#pulseVirtualControl(controlId, 'left')
+				}
+				else if (event.action === 'right') {
+					this.#context.rotateRightById(controlId)
+					this.#pulseVirtualControl(controlId, 'right')
+				}
 				else if (event.action === 'press') this.#context.keyDownById(controlId)
 				else if (event.action === 'release') this.#context.keyUpById(controlId)
 			} else if (controlId === 'page_left') {
-				if (event.action === 'press') this.#context.changePage(false)
+				if (this.#pageButtonsNavigate) {
+					if (event.action === 'press') this.#context.changePage(false)
+				} else {
+					if (event.action === 'press') this.#context.keyDownById(controlId)
+					else if (event.action === 'release') this.#context.keyUpById(controlId)
+				}
 			} else if (controlId === 'page_right') {
-				if (event.action === 'press') this.#context.changePage(true)
+				if (this.#pageButtonsNavigate) {
+					if (event.action === 'press') this.#context.changePage(true)
+				} else {
+					if (event.action === 'press') this.#context.keyDownById(controlId)
+					else if (event.action === 'release') this.#context.keyUpById(controlId)
+				}
 			} else {
 				if (event.action === 'press') this.#context.keyDownById(controlId)
 				else if (event.action === 'release') this.#context.keyUpById(controlId)
@@ -74,6 +112,13 @@ export class D200Surface implements SurfaceInstance {
 		this.#device.on('log', (line) => this.#logger.info(line))
 	}
 
+	#pulseVirtualControl(controlId: string, direction: 'left' | 'right'): void {
+		const virtualId = virtualTurnControlId(controlId, direction)
+		if (!virtualId) return
+		this.#context.keyDownById(virtualId)
+		this.#context.keyUpById(virtualId)
+	}
+
 	async init(): Promise<void> {
 		for (const pos of LCD_BUTTON_POSITIONS) {
 			const key = `${pos.col}_${pos.row}`
@@ -81,10 +126,12 @@ export class D200Surface implements SurfaceInstance {
 		}
 		await this.#flush(false)
 		this.#initialPushDone = true
+		this.#applySmallWindowConfig()
 	}
 
 	async close(): Promise<void> {
 		if (this.#flushTimer) clearTimeout(this.#flushTimer)
+		this.#stopHaloTimer()
 		await this.#device.close()
 	}
 
@@ -95,14 +142,11 @@ export class D200Surface implements SurfaceInstance {
 	async updateConfig(config: Record<string, any>): Promise<void> {
 		const mode = Number(config.smallWindowMode ?? SMALL_WINDOW_DISABLED)
 		this.#smallWindowMode = mode
-
-		if (mode === SMALL_WINDOW_DISABLED) {
-			this.#device.pauseKeepAlive()
-		} else {
-			this.#device.setSmallWindowMode(mode)
-			this.#device.setTwelveHour(!!config.twelveHour)
-			this.#device.resumeKeepAlive()
-		}
+		this.#haloTimerHost = String(config.haloTimerHost || '127.0.0.1')
+		this.#haloTimerPort = Number(config.haloTimerPort || 8080)
+		this.#pageButtonsNavigate = config.pageButtonsNavigate !== false
+		this.#device.setTwelveHour(!!config.twelveHour)
+		this.#applySmallWindowConfig()
 	}
 
 	async ready(): Promise<void> {}
@@ -122,6 +166,7 @@ export class D200Surface implements SurfaceInstance {
 		const pos = positionFromControlId(drawProps.controlId)
 		if (!pos) return
 		const key = `${pos.col}_${pos.row}`
+		const isSmallWindowSlot = pos.col === 3 && pos.row === 2
 
 		if (!drawProps.image) {
 			this.#pending.set(key, { col: pos.col, row: pos.row })
@@ -129,7 +174,6 @@ export class D200Surface implements SurfaceInstance {
 			return
 		}
 
-		const isSmallWindowSlot = pos.col === 3 && pos.row === 2
 		const iconW = isSmallWindowSlot ? SMALL_WINDOW_BG_WIDTH : ICON_WIDTH
 		const iconH = isSmallWindowSlot ? SMALL_WINDOW_BG_HEIGHT : ICON_HEIGHT
 
@@ -152,7 +196,7 @@ export class D200Surface implements SurfaceInstance {
 	async showStatus(signal: AbortSignal, cards: CardGenerator, _statusMessage?: string): Promise<void> {
 		if (signal.aborted) return
 
-		this.#device.pauseKeepAlive()
+		this.#pauseSmallWindowUpdates()
 
 		const buttonPixels = await cards.generateLogoCard(SMALL_WINDOW_BG_WIDTH, SMALL_WINDOW_BG_HEIGHT, 'rgb')
 		if (signal.aborted) return
@@ -174,7 +218,7 @@ export class D200Surface implements SurfaceInstance {
 		try {
 			await this.#device.setButtons(batch, {
 				partial: false,
-				smallWindowMode: this.#smallWindowMode,
+				smallWindowMode: this.#effectiveSmallWindowMode(),
 			})
 			this.#statusActive = true
 		} catch (e) {
@@ -195,9 +239,7 @@ export class D200Surface implements SurfaceInstance {
 		let isPartial = partial && this.#initialPushDone
 		if (this.#statusActive) {
 			this.#statusActive = false
-			if (this.#smallWindowMode !== SMALL_WINDOW_DISABLED) {
-				this.#device.resumeKeepAlive()
-			}
+			this.#resumeSmallWindowUpdates()
 			isPartial = false
 			for (const pos of LCD_BUTTON_POSITIONS) {
 				const key = `${pos.col}_${pos.row}`
@@ -209,10 +251,228 @@ export class D200Surface implements SurfaceInstance {
 		try {
 			await this.#device.setButtons(batch, {
 				partial: isPartial,
-				smallWindowMode: this.#smallWindowMode,
+				smallWindowMode: this.#effectiveSmallWindowMode(),
 			})
 		} catch (e) {
 			this.#logger.warn(`setButtons failed: ${(e as Error).message}`)
+		}
+	}
+
+	#isHaloTimerMode(): boolean {
+		return (
+			this.#smallWindowMode === SMALL_WINDOW_HALO_TIMER ||
+			this.#smallWindowMode === SMALL_WINDOW_HALO_TIMER_SUFFIX
+		)
+	}
+
+	#effectiveSmallWindowMode(): number {
+		if (this.#smallWindowMode === SMALL_WINDOW_HALO_TIMER_SUFFIX) return SmallWindowMode.DIGITAL_TIME_WEEKDAY
+		if (this.#smallWindowMode === SMALL_WINDOW_HALO_TIMER) return SmallWindowMode.DIGITAL_TIME
+		return this.#smallWindowMode
+	}
+
+	#applySmallWindowConfig(): void {
+		if (this.#isHaloTimerMode()) {
+			this.#device.pauseKeepAlive()
+			this.#device.setSmallWindowMode(this.#effectiveSmallWindowMode())
+			this.#startHaloTimer()
+			return
+		}
+
+		this.#stopHaloTimer()
+		if (this.#smallWindowMode === SMALL_WINDOW_DISABLED) {
+			this.#device.setSmallWindowMode(SmallWindowMode.BACKGROUND)
+		} else {
+			this.#device.setSmallWindowMode(this.#smallWindowMode)
+		}
+		this.#device.resumeKeepAlive()
+	}
+
+	#pauseSmallWindowUpdates(): void {
+		if (this.#isHaloTimerMode()) {
+			if (this.#haloTickTimer) {
+				clearInterval(this.#haloTickTimer)
+				this.#haloTickTimer = undefined
+			}
+			return
+		}
+		this.#device.pauseKeepAlive()
+	}
+
+	#resumeSmallWindowUpdates(): void {
+		if (this.#isHaloTimerMode()) {
+			this.#startHaloTick()
+			void this.#pushHaloTime()
+			return
+		}
+		this.#device.resumeKeepAlive()
+	}
+
+	#startHaloTimer(): void {
+		this.#stopHaloReconnectTimer()
+		this.#closeHaloSocket()
+		this.#lastHaloDisplay = ''
+		this.#connectHaloTimer()
+		this.#startHaloTick()
+		this.#startHaloKeepAlive()
+		void this.#pushHaloTime()
+	}
+
+	#stopHaloTimer(): void {
+		if (this.#haloTickTimer) {
+			clearInterval(this.#haloTickTimer)
+			this.#haloTickTimer = undefined
+		}
+		if (this.#haloKeepAliveTimer) {
+			clearInterval(this.#haloKeepAliveTimer)
+			this.#haloKeepAliveTimer = undefined
+		}
+		this.#stopHaloReconnectTimer()
+		this.#closeHaloSocket()
+	}
+
+	#stopHaloReconnectTimer(): void {
+		if (!this.#haloReconnectTimer) return
+		clearTimeout(this.#haloReconnectTimer)
+		this.#haloReconnectTimer = undefined
+	}
+
+	#closeHaloSocket(): void {
+		if (!this.#haloTimerWs) return
+		this.#haloTimerWs.onopen = null
+		this.#haloTimerWs.onclose = null
+		this.#haloTimerWs.onerror = null
+		this.#haloTimerWs.onmessage = null
+		this.#haloTimerWs.close()
+		this.#haloTimerWs = null
+	}
+
+	#connectHaloTimer(): void {
+		if (!this.#isHaloTimerMode()) return
+		const url = `ws://${this.#haloTimerHost}:${this.#haloTimerPort}`
+		this.#logger.info(`Connecting Halo timer small-window feed: ${url}`)
+		try {
+			const ws = new WebSocket(url)
+			this.#haloTimerWs = ws
+			ws.onopen = () => {
+				this.#logger.info(`Connected Halo timer small-window feed: ${url}`)
+				this.#stopHaloReconnectTimer()
+			}
+			ws.onmessage = (event) => {
+				void this.#handleHaloTimerEvent(event.data)
+			}
+			ws.onerror = () => {
+				this.#logger.warn(`Halo timer websocket error: ${url}`)
+				this.#scheduleHaloReconnect()
+			}
+			ws.onclose = () => {
+				this.#logger.warn(`Halo timer websocket closed: ${url}`)
+				if (this.#haloTimerWs === ws) this.#haloTimerWs = null
+				this.#scheduleHaloReconnect()
+			}
+		} catch (e) {
+			this.#logger.warn(`Halo timer websocket failed: ${(e as Error).message}`)
+			this.#scheduleHaloReconnect()
+		}
+	}
+
+	#scheduleHaloReconnect(): void {
+		if (!this.#isHaloTimerMode() || this.#haloReconnectTimer) return
+		this.#logger.info('Scheduling Halo timer reconnect in 5s')
+		this.#haloReconnectTimer = setTimeout(() => {
+			this.#haloReconnectTimer = undefined
+			this.#connectHaloTimer()
+		}, 5000)
+	}
+
+	async #handleHaloTimerEvent(data: unknown): Promise<void> {
+		if (typeof data === 'string') {
+			this.#handleHaloTimerMessage(data)
+			return
+		}
+		if (data instanceof Blob) {
+			this.#handleHaloTimerMessage(await data.text())
+			return
+		}
+		if (data instanceof ArrayBuffer) {
+			this.#handleHaloTimerMessage(Buffer.from(data).toString('utf8'))
+		}
+	}
+
+	#handleHaloTimerMessage(raw: string): void {
+		let msg: any
+		try {
+			msg = JSON.parse(raw)
+		} catch {
+			return
+		}
+		if (msg?.type !== 'state') return
+
+		if (typeof msg.elapsedMs === 'number') {
+			this.#haloElapsedMs = msg.elapsedMs
+			this.#haloTickAnchorMs = msg.elapsedMs
+			this.#haloTickAnchorAt = Date.now()
+		}
+		if (typeof msg.running === 'boolean') {
+			this.#haloRunning = msg.running
+			if (msg.running) {
+				this.#haloTickAnchorMs = this.#haloElapsedMs
+				this.#haloTickAnchorAt = Date.now()
+			}
+		}
+		void this.#pushHaloTime(true)
+	}
+
+	#startHaloTick(): void {
+		if (this.#haloTickTimer || !this.#isHaloTimerMode()) return
+		this.#haloTickTimer = setInterval(() => {
+			if (this.#haloRunning) {
+				this.#haloElapsedMs = this.#haloTickAnchorMs + (Date.now() - this.#haloTickAnchorAt)
+			}
+			void this.#pushHaloTime()
+		}, 500)
+	}
+
+	#startHaloKeepAlive(): void {
+		if (this.#haloKeepAliveTimer || !this.#isHaloTimerMode()) return
+		this.#haloKeepAliveTimer = setInterval(() => {
+			void this.#pushHaloTime(true)
+		}, 4000)
+	}
+
+	#formatHaloDigitalTime(): string {
+		const totalSec = Math.floor(this.#haloElapsedMs / 1000)
+		const min = Math.floor(totalSec / 60)
+		const sec = totalSec % 60
+
+		// The D200X wide digital renderer appears to show only the first two
+		// fields of HH:MM:SS. Encode the timer as MM:SS:00 so the visible
+		// digits become a real per-second MM:SS timer.
+		return `${String(min).padStart(2, '0')}:${String(sec).padStart(2, '0')}:00`
+	}
+
+	#formatHaloSecondsSuffix(): string {
+		const totalSec = Math.floor(this.#haloElapsedMs / 1000)
+		const sec = totalSec % 60
+		return `sec ${String(sec).padStart(2, '0')}`
+	}
+
+	async #pushHaloTime(force = false): Promise<void> {
+		if (!this.#isHaloTimerMode() || this.#statusActive) return
+		const display = this.#formatHaloDigitalTime()
+		const suffix = this.#smallWindowMode === SMALL_WINDOW_HALO_TIMER_SUFFIX ? this.#formatHaloSecondsSuffix() : ''
+		const cacheKey = suffix ? `${display}|${suffix}` : display
+		if (!force && cacheKey === this.#lastHaloDisplay) return
+		this.#lastHaloDisplay = cacheKey
+		try {
+			await this.#device.setSmallWindow({
+				mode: this.#effectiveSmallWindowMode(),
+				time: display,
+				weekday: suffix,
+				twelveHour: false,
+			})
+		} catch (e) {
+			this.#logger.warn(`setSmallWindow failed: ${(e as Error).message}`)
 		}
 	}
 }
