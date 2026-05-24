@@ -53,7 +53,7 @@ const D200Plugin: SurfacePlugin<D200PluginInfo> = {
 			surface: new D200Surface(surfaceId, device, context),
 			registerProps: {
 				brightness: true,
-				surfaceLayout: createSurfaceSchema(false),
+				surfaceLayout: createSurfaceSchema(),
 				pincodeMap: PINCODE_MAP,
 				configFields: CONFIG_FIELDS,
 				location: null,
