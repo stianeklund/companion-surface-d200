@@ -18,10 +18,28 @@ import {
 	SmallWindowMode,
 } from './protocol.js'
 import {
+	PAGE_NAV_BOTH,
+	PAGE_NAV_ENCODER_1,
+	PAGE_NAV_NONE,
+	PAGE_NAV_PAGE_BUTTONS,
 	SMALL_WINDOW_DISABLED,
 	SMALL_WINDOW_HALO_TIMER,
 	SMALL_WINDOW_HALO_TIMER_SUFFIX,
 } from './config.js'
+
+/**
+ * Reads the page navigation mode, falling back to the two booleans this setting
+ * replaced so surfaces configured before the change keep their behaviour.
+ */
+function resolvePageNavControl(config: Record<string, any>): string {
+	if (typeof config.pageNavControl === 'string') return config.pageNavControl
+	const pageButtons = config.pageButtonsNavigate !== false
+	const encoder1 = config.encoder1Navigate === true
+	if (pageButtons && encoder1) return PAGE_NAV_BOTH
+	if (encoder1) return PAGE_NAV_ENCODER_1
+	if (pageButtons) return PAGE_NAV_PAGE_BUTTONS
+	return PAGE_NAV_NONE
+}
 import { type ButtonRenderInput } from './zip-builder.js'
 import {
 	LCD_BUTTON_POSITIONS,
@@ -68,6 +86,7 @@ export class D200Surface implements SurfaceInstance {
 	#haloTickAnchorAt = 0
 	#lastHaloDisplay = ''
 	#pageButtonsNavigate = true
+	#encoder1Navigate = false
 
 	public get surfaceId(): string {
 		return this.#surfaceId
@@ -115,7 +134,9 @@ export class D200Surface implements SurfaceInstance {
 		this.#recordActivity()
 
 		if (event.type === 'encoder') {
-			if (event.action === 'left') {
+			if (controlId === 'enc_1' && this.#encoder1Navigate && (event.action === 'left' || event.action === 'right')) {
+				this.#context.changePage(event.action === 'right')
+			} else if (event.action === 'left') {
 				this.#context.rotateLeftById(controlId)
 				this.#pulseVirtualControl(controlId, 'left')
 			}
@@ -198,7 +219,9 @@ export class D200Surface implements SurfaceInstance {
 		this.#smallWindowMode = mode
 		this.#haloTimerHost = String(config.haloTimerHost || '127.0.0.1')
 		this.#haloTimerPort = Number(config.haloTimerPort || 8080)
-		this.#pageButtonsNavigate = config.pageButtonsNavigate !== false
+		const pageNav = resolvePageNavControl(config)
+		this.#pageButtonsNavigate = pageNav === PAGE_NAV_PAGE_BUTTONS || pageNav === PAGE_NAV_BOTH
+		this.#encoder1Navigate = pageNav === PAGE_NAV_ENCODER_1 || pageNav === PAGE_NAV_BOTH
 		this.#screensaverEnabled = config.screensaverEnabled === true
 		this.#screensaverMinutes = Number(config.screensaverMinutes || 5)
 		this.#device.setTwelveHour(!!config.twelveHour)

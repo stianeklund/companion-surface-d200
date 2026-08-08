@@ -1,5 +1,10 @@
 import type { SomeCompanionInputField } from '@companion-surface/base'
 
+export const PAGE_NAV_PAGE_BUTTONS = 'page_buttons'
+export const PAGE_NAV_ENCODER_1 = 'encoder_1'
+export const PAGE_NAV_BOTH = 'both'
+export const PAGE_NAV_NONE = 'none'
+
 export const SMALL_WINDOW_DISABLED = -1
 export const SMALL_WINDOW_HALO_TIMER = -2
 export const SMALL_WINDOW_HALO_TIMER_SUFFIX = -3
@@ -48,11 +53,18 @@ export const CONFIG_FIELDS: SomeCompanionInputField[] = [
 		tooltip: 'WebSocket port for the Halo timer server.',
 	},
 	{
-		id: 'pageButtonsNavigate',
-		type: 'checkbox',
-		label: 'Use page buttons for page navigation',
-		default: true,
-		tooltip: 'When enabled, the two bottom outer buttons switch Companion pages. When disabled, they act as normal programmable controls (`page_left` / `page_right`).',
+		id: 'pageNavControl',
+		type: 'dropdown',
+		label: 'Page navigation control',
+		choices: [
+			{ id: PAGE_NAV_PAGE_BUTTONS, label: 'Page buttons' },
+			{ id: PAGE_NAV_ENCODER_1, label: 'Encoder 1 (turn)' },
+			{ id: PAGE_NAV_BOTH, label: 'Page buttons + encoder 1' },
+			{ id: PAGE_NAV_NONE, label: 'None (all programmable)' },
+		],
+		default: PAGE_NAV_PAGE_BUTTONS,
+		tooltip:
+			'Which control switches Companion pages. Whatever is not assigned here stays a normal programmable control (`page_left` / `page_right` / `enc_1`). Encoder 1 only navigates on turn — its press is always programmable. Companion\'s own "Page navigation" permission for this surface must also be enabled.',
 	},
 	{
 		id: 'screensaverEnabled',
