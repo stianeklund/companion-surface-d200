@@ -17,6 +17,9 @@ import {
 } from './protocol.js'
 import { type ButtonRenderInput, buildButtonZip } from './zip-builder.js'
 
+/** Set D200_DEBUG_RX=1 to dump every incoming report, including firmware ACKs. */
+const DEBUG_RX = process.env.D200_DEBUG_RX === '1'
+
 export interface D200Events {
 	error: [error: Error]
 	input: [event: InputEvent]
@@ -48,6 +51,9 @@ export class D200Device extends EventEmitter<D200Events> {
 			this.emit('error', e as Error)
 		})
 		device.on('data', (data: Buffer) => {
+			if (DEBUG_RX) {
+				this.emit('log', `RX raw ${data.length}B: ${data.subarray(0, 32).toString('hex')}`)
+			}
 			if (isAckPacket(data)) return
 			this.emit('log', `RX ${data.length}B: ${data.subarray(0, 16).toString('hex')}`)
 			const parsed = parseIncoming(data)
