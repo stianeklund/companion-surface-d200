@@ -57,6 +57,9 @@ const D200Plugin: SurfacePlugin<D200PluginInfo> = {
 				pincodeMap: PINCODE_MAP,
 				configFields: CONFIG_FIELDS,
 				location: null,
+				// Companion ignores changePage() unless the surface opts in here.
+				// Which control triggers it is chosen by the `pageNavControl` config field.
+				canChangePage: { label: 'Page navigation' },
 			},
 		}
 	},
