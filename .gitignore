@@ -6,3 +6,6 @@ dist/
 !.yarn/releases
 .pnp.*
 res-workspace
+pkg/
+*.tgz
+.serena/
